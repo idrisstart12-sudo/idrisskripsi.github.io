@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Voltage Monitoring</title>
+
+  <!-- MQTT -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <!-- Chart -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', sans-serif;
+      background: #0f172a;
+      color: white;
+      text-align: center;
+    }
+
+    h1 {
+      padding: 15px;
+    }
+
+    .container {
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      padding: 20px;
+      flex-wrap: wrap;
+    }
+
+    .card {
+      background: #1e293b;
+      border-radius: 15px;
+      padding: 20px;
+      width: 200px;
+    }
+
+    .value {
+      font-size: 28px;
+      font-weight: bold;
+    }
+
+    .label {
+      font-size: 14px;
+      opacity: 0.7;
+    }
+
+    .good { color: #22c55e; }
+    .warning { color: #facc15; }
+    .danger { color: #ef4444; }
+
+    canvas {
+      background: #1e293b;
+      border-radius: 15px;
+      padding: 10px;
+      max-width: 90%;
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>Voltage & Pump Monitoring</h1>
+
+<div class="container">
+
+  <div class="card">
+    <div class="label">Voltage</div>
+    <div id="v" class="value">-</div>
+  </div>
+
+  <div class="card">
+    <div class="label">Pump Status</div>
+    <div id="pump" class="value">OFF</div>
+  </div>
+
+</div>
+
+<canvas id="chart"></canvas>
+
+<script>
+
+// ================= MQTT =================
+const client = mqtt.connect(
+  "wss://d6d7061ef7b7456bbb33ee1036c34ddb.s1.eu.hivemq.cloud:8884/mqtt",
+  {
+    username: "esp32Akses",
+    password: "Arduino34567"
+  }
+);
+
+// ================= CHART =================
+const ctx = document.getElementById('chart').getContext('2d');
+
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [{
+      label: 'Voltage (V)',
+      data: [],
+      borderColor: '#22c55e',
+      borderWidth: 2,
+      tension: 0.3
+    }]
+  },
+  options: {
+    animation: false,
+    responsive: true
+  }
+});
+
+// ================= ALARM =================
+let alarmActive = false;
+
+function playAlarm() {
+  if (alarmActive) return;
+
+  alarmActive = true;
+
+  let ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+  let osc = ctxAudio.createOscillator();
+
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(1000, ctxAudio.currentTime);
+
+  osc.connect(ctxAudio.destination);
+  osc.start();
+
+  setTimeout(() => {
+    osc.stop();
+    ctxAudio.close();
+    alarmActive = false;
+  }, 500);
+}
+
+// ================= CONNECT =================
+client.on("connect", () => {
+  console.log("MQTT Connected ✅");
+  client.subscribe("pzem/data");
+});
+
+// ================= DATA =================
+client.on("message", (topic, message) => {
+
+  let data = JSON.parse(message.toString());
+
+  // tampilkan voltage
+  updateVoltage(data.voltage);
+
+  // ===== STATUS POMPA =====
+  let pump = document.getElementById("pump");
+
+  if (data.voltage < 12) {
+    pump.innerText = "ON";
+    pump.className = "value danger";
+    playAlarm();
+  } else {
+    pump.innerText = "OFF";
+    pump.className = "value good";
+  }
+
+  // ===== GRAFIK =====
+  chart.data.labels.push(new Date().toLocaleTimeString());
+  chart.data.datasets[0].data.push(data.voltage);
+
+  if (chart.data.labels.length > 15) {
+    chart.data.labels.shift();
+    chart.data.datasets[0].data.shift();
+  }
+
+  chart.update();
+});
+
+// ================= VOLTAGE DISPLAY =================
+function updateVoltage(value) {
+  let el = document.getElementById("v");
+
+  el.innerText = value.toFixed(2) + " V";
+
+  if (value < 200) el.className = "value warning";
+  else if (value > 240) el.className = "value danger";
+  else el.className = "value good";
+}
+
+</script>
+
+</body>
+</html>
